@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import nullcontext
 from queue import Empty, LifoQueue
 
@@ -39,6 +40,8 @@ class Resource:
 
         self._resource = LifoQueue()
         self._dirty = set()
+        self._lock = threading.RLock()
+        self._in_flight = 0
         if self.close_after_fork and register_after_fork is not None:
             register_after_fork(self, _after_fork_cleanup_resource)
         self.setup()
@@ -47,12 +50,13 @@ class Resource:
         raise NotImplementedError('subclass responsibility')
 
     def _add_when_empty(self):
-        if self.limit and len(self._dirty) >= self.limit:
-            raise self.LimitExceeded(self.limit)
-        # All taken, put new on the queue and
-        # try get again, this way the first in line
-        # will get the resource.
-        self._resource.put_nowait(self.new())
+        with self._lock:
+            if self.limit and (len(self._dirty) + self._in_flight) >= self.limit:
+                raise self.LimitExceeded(self.limit)
+            # All taken, put new on the queue and
+            # try get again, this way the first in line
+            # will get the resource.
+            self._resource.put_nowait(self.new())
 
     def acquire(self, block=False, timeout=None):
         """Acquire resource.
@@ -72,23 +76,42 @@ class Resource:
             raise RuntimeError('Acquire on closed pool')
         if self.limit:
             while 1:
-                try:
-                    R = self._resource.get(block=block, timeout=timeout)
-                except Empty:
-                    self._add_when_empty()
-                else:
+                with self._lock:
                     try:
-                        R = self.prepare(R)
-                    except BaseException:
-                        if isinstance(R, lazy):
-                            # not evaluated yet, just put it back
+                        R = self._resource.get(block=False)
+                    except Empty:
+                        if not block or (len(self._dirty) + self._in_flight) < self.limit:
+                            self._add_when_empty()
+                            continue
+                        R = None
+                    else:
+                        self._in_flight += 1
+                if R is None:
+                    try:
+                        R = self._resource.get(block=True, timeout=timeout)
+                    except Empty:
+                        self._add_when_empty()
+                        continue
+                    with self._lock:
+                        self._in_flight += 1
+                try:
+                    R = self.prepare(R)
+                except BaseException:
+                    if isinstance(R, lazy):
+                        # not evaluated yet, just put it back
+                        with self._lock:
                             self._resource.put_nowait(R)
-                        else:
-                            # evaluated so must try to release/close first.
-                            self.release(R)
-                        raise
+                            self._in_flight -= 1
+                    else:
+                        # evaluated so must try to release/close first.
+                        with self._lock:
+                            self._in_flight -= 1
+                        self.release(R)
+                    raise
+                with self._lock:
                     self._dirty.add(R)
-                    break
+                    self._in_flight -= 1
+                break
         else:
             R = self.prepare(self.new())
 
@@ -121,13 +144,15 @@ class Resource:
         This can be used in case of defective resources.
         """
         if self.limit:
-            self._dirty.discard(resource)
+            with self._lock:
+                self._dirty.discard(resource)
         self.close_resource(resource)
 
     def release(self, resource):
         if self.limit:
-            self._dirty.discard(resource)
-            self._resource.put_nowait(resource)
+            with self._lock:
+                self._dirty.discard(resource)
+                self._resource.put_nowait(resource)
             self.release_resource(resource)
         else:
             self.close_resource(resource)
