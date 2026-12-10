@@ -526,8 +526,8 @@ class test_Channel:
         assert self.channel._qos.prefetch_count == 128
 
     def test_lookup__undeliverable(self, n='test_lookup__undeliverable'):
-        warnings.resetwarnings()
         with warnings.catch_warnings(record=True) as log:
+            warnings.resetwarnings()
             assert self.channel._lookup(n, n, 'ae.undeliver') == [
                 'ae.undeliver',
             ]

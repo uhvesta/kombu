@@ -247,15 +247,16 @@ class test_Mailbox:
                 self.node.Consumer()
 
     def test_Node_consumer_multiple_listeners(self):
-        warnings.resetwarnings()
         consumer = self.node.Consumer()
         q = consumer.queues[0]
         with warnings.catch_warnings(record=True) as log:
+            warnings.resetwarnings()
             q.on_declared('foo', 1, 1)
             assert log
             assert 'already using this' in log[0].message.args[0]
 
         with warnings.catch_warnings(record=True) as log:
+            warnings.resetwarnings()
             q.on_declared('foo', 1, 0)
             assert not log
 

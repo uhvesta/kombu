@@ -292,3 +292,42 @@ class test_bool_limit:
             with pytest.raises(TypeError, match="limit must be an int, not bool"):
                 p.limit = value
         assert p.limit == 3
+
+
+class test_concurrent_acquire:
+    def test_concurrent_acquire_respects_limit(self):
+        """Concurrent acquire(block=False) must never exceed pool.limit."""
+        import threading
+
+        from kombu.exceptions import ConnectionLimitExceeded
+
+        pool = Connection('memory://localhost/').Pool(limit=1)
+        # Warm up the single pooled connection so prepare() is fast.
+        pool.acquire(block=False).release()
+        acquired = []
+        errors = []
+        lock = threading.Lock()
+
+        def worker():
+            try:
+                conn = pool.acquire(block=False)
+                with lock:
+                    acquired.append(conn)
+            except ConnectionLimitExceeded as exc:
+                with lock:
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        try:
+            assert len(acquired) == 1, f'Expected 1 acquired, got {len(acquired)}'
+            assert len(errors) == 1, f'Expected 1 LimitExceeded, got {len(errors)}'
+            assert len(pool._dirty) == 1
+        finally:
+            for conn in acquired:
+                conn.release()
+            pool.force_close_all()

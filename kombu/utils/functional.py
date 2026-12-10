@@ -366,7 +366,7 @@ def retry_over_time(fun, catch, args=None, kwargs=None, errback=None,
         except catch as exc:
             if max_retries is not None and retries >= max_retries:
                 raise
-            if end and time() > end:
+            if end and time() >= end:
                 raise
             if callback:
                 callback()
