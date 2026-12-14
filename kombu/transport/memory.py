@@ -24,6 +24,7 @@ Connection string is in the following format:
 
 from __future__ import annotations
 
+import threading
 from collections import defaultdict
 from queue import Queue
 
@@ -35,23 +36,27 @@ class Channel(virtual.Channel):
 
     events = defaultdict(set)
     queues = {}
+    _queues_lock = threading.RLock()
     do_restore = False
     supports_fanout = True
 
     def _has_queue(self, queue, **kwargs):
-        return queue in self.queues
+        with self._queues_lock:
+            return queue in self.queues
 
     def _new_queue(self, queue, **kwargs):
-        if queue not in self.queues:
-            self.queues[queue] = Queue()
+        with self._queues_lock:
+            if queue not in self.queues:
+                self.queues[queue] = Queue()
 
     def _get(self, queue, timeout=None):
         return self._queue_for(queue).get(block=False)
 
     def _queue_for(self, queue):
-        if queue not in self.queues:
-            self.queues[queue] = Queue()
-        return self.queues[queue]
+        with self._queues_lock:
+            if queue not in self.queues:
+                self.queues[queue] = Queue()
+            return self.queues[queue]
 
     def _queue_bind(self, *args):
         pass
@@ -67,7 +72,8 @@ class Channel(virtual.Channel):
         return self._queue_for(queue).qsize()
 
     def _delete(self, queue, *args, **kwargs):
-        self.queues.pop(queue, None)
+        with self._queues_lock:
+            self.queues.pop(queue, None)
 
     def _purge(self, queue):
         q = self._queue_for(queue)
@@ -78,9 +84,10 @@ class Channel(virtual.Channel):
 
     def close(self):
         super().close()
-        for queue in self.queues.values():
-            queue.empty()
-        self.queues = {}
+        with self._queues_lock:
+            for queue in self.queues.values():
+                queue.empty()
+            self.queues = {}
 
     def after_reply_message_received(self, queue):
         pass

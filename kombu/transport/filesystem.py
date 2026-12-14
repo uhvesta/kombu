@@ -217,7 +217,10 @@ class Channel(virtual.Channel):
             f_obj = file.open("r")
             try:
                 lock(f_obj, LOCK_SH)
-                exchange_table = loads(bytes_to_str(f_obj.read()))
+                raw = f_obj.read()
+                if not raw:
+                    return []
+                exchange_table = loads(bytes_to_str(raw))
                 return [exchange_queue_t(*q) for q in exchange_table]
             finally:
                 unlock(f_obj)
@@ -234,20 +237,25 @@ class Channel(virtual.Channel):
                                      queue or "")
         f_obj = None
         try:
-            if file.exists():
-                f_obj = file.open("rb+", buffering=0)
-                lock(f_obj, LOCK_EX)
-                exchange_table = loads(bytes_to_str(f_obj.read()))
+            flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
+            fd = os.open(file, flags, 0o666)
+            try:
+                f_obj = os.fdopen(fd, "rb+", buffering=0)
+            except BaseException:
+                os.close(fd)
+                raise
+            lock(f_obj, LOCK_EX)
+            raw = f_obj.read()
+            if raw:
+                exchange_table = loads(bytes_to_str(raw))
                 queues = [exchange_queue_t(*q) for q in exchange_table]
-                if queue_val not in queues:
-                    queues.insert(0, queue_val)
-                    f_obj.seek(0)
-                    f_obj.write(str_to_bytes(dumps(queues)))
             else:
-                f_obj = file.open("wb", buffering=0)
-                lock(f_obj, LOCK_EX)
-                queues = [queue_val]
+                queues = []
+            if queue_val not in queues:
+                queues.insert(0, queue_val)
+                f_obj.seek(0)
                 f_obj.write(str_to_bytes(dumps(queues)))
+                f_obj.truncate()
         except OSError as exc:
             raise ChannelError(f"Cannot open {file}") from exc
         finally:
@@ -331,7 +339,10 @@ class Channel(virtual.Channel):
                 # Exchange file was removed concurrently; nothing to update.
                 return
             lock(f_obj, LOCK_EX)
-            exchange_table = loads(bytes_to_str(f_obj.read()))
+            raw = f_obj.read()
+            if not raw:
+                return
+            exchange_table = loads(bytes_to_str(raw))
             queues = [exchange_queue_t(*q) for q in exchange_table]
             original_len = len(queues)
             try:

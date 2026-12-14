@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+import threading
 from collections import deque
 
 import pytest
@@ -198,4 +199,19 @@ class test_MemoryTransport:
         )
 
         assert self.q3(self.c).get().payload == {'hello': 'on return'}
+
+    def test_concurrent_put_preserves_messages(self):
+        chan = self.c.channel()
+        chan.queues.clear()
+
+        def put_worker(idx):
+            chan._put('concurrent_q', f'msg-{idx}')
+
+        threads = [threading.Thread(target=put_worker, args=(i,)) for i in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert chan._size('concurrent_q') == 4
         assert self.q3(self.c).get() is None

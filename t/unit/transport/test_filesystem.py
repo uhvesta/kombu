@@ -4,6 +4,7 @@ import contextlib
 import os
 import shutil
 import tempfile
+import threading
 from pathlib import PurePosixPath, PureWindowsPath
 from queue import Empty
 from typing import Generator
@@ -609,3 +610,32 @@ class test_FilesystemOpenErrors(WithJanitorMixin):
                 self.channel._get("q")
         assert isinstance(excinfo.value.__cause__, OSError)
         broken.return_value.__exit__.assert_called_once()
+
+    def test_concurrent_queue_bind_preserves_all_bindings(self):
+        conn2 = Connection(
+            transport="filesystem",
+            transport_options={
+                "data_folder_in": self.data_folder_in,
+                "data_folder_out": self.data_folder_out,
+                "control_folder": self.control_folder,
+            },
+        )
+        ch2 = conn2.channel()
+        errors = []
+
+        def bind(channel, routing_key, queue):
+            try:
+                channel._queue_bind("shared_ex", routing_key, "", queue)
+            except Exception as exc:
+                errors.append(exc)
+
+        t1 = threading.Thread(target=bind, args=(self.channel, "rk1", "q1"))
+        t2 = threading.Thread(target=bind, args=(ch2, "rk2", "q2"))
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+
+        assert not errors
+        assert {row.queue for row in self.channel.get_table("shared_ex")} == {"q1", "q2"}
+        conn2.close()

@@ -212,6 +212,29 @@ def test_memoize():
     assert x(3) == 5
 
 
+def test_memoize_concurrent_stats():
+    import threading
+
+    @memoize(maxsize=32)
+    def double_val(x):
+        return x * 2
+
+    def worker(idx):
+        for i in range(10):
+            key = idx * 100 + i
+            assert double_val(key) == key * 2
+            assert double_val(key) == key * 2
+
+    threads = [threading.Thread(target=worker, args=(t,)) for t in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert double_val.misses == 30
+    assert double_val.hits == 30
+
+
 class test_lazy:
 
     def test__str__(self):
