@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from queue import Empty
@@ -627,8 +628,14 @@ class test_Hub:
     def _mock_poller(self):
         # Install the mock before registering callbacks, so no fake fd
         # reaches the real poller (epoll rejects some fds with EPERM).
+        # Stub the waker as well so its real socketpair fd cannot collide
+        # with the synthetic fd values (e.g. 10) injected below.
         self.hub.poller.close()
         self.hub.poller = Mock(name='poller')
+        if self.hub._waker is not None:
+            self.hub._waker.close()
+        self.hub._waker = Mock(name='waker', pid=os.getpid())
+        self.hub._waker.fileno.return_value = -1
 
     def _loop_once_with_event(self, fd, event):
         self.hub.poller.poll.return_value = [(fd, event)]

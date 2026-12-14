@@ -188,19 +188,19 @@ def memoize(maxsize=None, keyfun=None, Cache=LRUCache):
             try:
                 with mutex:
                     value = cache[key]
+                    _M.hits += 1
             except KeyError:
                 value = fun(*args, **kwargs)
-                _M.misses += 1
                 with mutex:
+                    _M.misses += 1
                     cache[key] = value
-            else:
-                _M.hits += 1
             return value
 
         def clear():
             """Clear the cache and reset cache statistics."""
-            cache.clear()
-            _M.hits = _M.misses = 0
+            with mutex:
+                cache.clear()
+                _M.hits = _M.misses = 0
 
         _M.hits = _M.misses = 0
         _M.clear = clear

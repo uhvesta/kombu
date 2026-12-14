@@ -202,22 +202,25 @@ class test_PoolGroup:
 
     def test_set_limit(self):
         pools.reset()
-        pools.set_limit(34576)
-        limit = pools.get_limit()
-        assert limit == 34576
-
-        conn = Connection('memory://')
-        pool = pools.connections[conn]
-        with pool.acquire():
-            pools.set_limit(limit + 1)
-            assert pools.get_limit() == limit + 1
+        prev_limit = pools.get_limit()
+        try:
+            pools.set_limit(34576)
             limit = pools.get_limit()
-            with pytest.raises(RuntimeError):
-                pools.set_limit(limit - 1)
-            pools.set_limit(limit - 1, force=True)
-            assert pools.get_limit() == limit - 1
+            assert limit == 34576
 
-        pools.set_limit(pools.get_limit())
+            conn = Connection('memory://')
+            pool = pools.connections[conn]
+            with pool.acquire():
+                pools.set_limit(limit + 1)
+                assert pools.get_limit() == limit + 1
+                limit = pools.get_limit()
+                with pytest.raises(RuntimeError):
+                    pools.set_limit(limit - 1)
+                pools.set_limit(limit - 1, force=True)
+                assert pools.get_limit() == limit - 1
+        finally:
+            pools.set_limit(prev_limit, force=True)
+            pools.reset()
 
     def test_remove_limit(self):
         conn = Connection('memory://')
